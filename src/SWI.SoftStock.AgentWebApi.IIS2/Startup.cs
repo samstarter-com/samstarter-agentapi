@@ -1,11 +1,14 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Versioning;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using System;
 using SWI.SoftStock.ServerApps.AgentWebApi;
+using SWI.SoftStock.ServerApps.DataModel2;
 
 namespace SWI.SoftStock.AgentWebApi.IIS2
 {
@@ -55,6 +58,38 @@ namespace SWI.SoftStock.AgentWebApi.IIS2
             });
 
             app.UseRouting();
+
+            app.MapWhen(context => context.Request.Path == "/healthz", branch => branch.Run(async context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status200OK;
+                await context.Response.WriteAsync("Healthy");
+            }));
+
+            app.MapWhen(context => context.Request.Path == "/livez", branch => branch.Run(async context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status200OK;
+                await context.Response.WriteAsync("Alive");
+            }));
+
+            app.MapWhen(context => context.Request.Path == "/readyz", branch => branch.Run(async context =>
+            {
+                try
+                {
+                    using var dbContext = context.RequestServices.GetRequiredService<MainDbContextFactory>().Create();
+                    var isConnected = await dbContext.Database.CanConnectAsync(context.RequestAborted);
+                    context.Response.StatusCode = isConnected ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable;
+                    await context.Response.WriteAsync(isConnected ? "Ready" : "Not Ready");
+                }
+                catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+                {
+                }
+                catch (Exception)
+                {
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    await context.Response.WriteAsync("Not Ready");
+                }
+            }));
+
             app.UseMvc();
         }
     }
